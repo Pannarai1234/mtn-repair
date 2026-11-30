@@ -230,14 +230,15 @@
       const code = String(get(r, 'code') || '').trim();
       if (!code) continue;
       const status = String(get(r, 'status') || '').trim();
+      const stopCell = String(get(r, 'stopped') ?? '').trim();
       rows.push({
         wo: String(get(r, 'wo') || '').trim(),
         code,
         key: norm(code),
         status,
         open: cols.status >= 0 ? !isClosed(status) : true,
-        // เครื่องหยุด: คอลัมน์เครื่องหยุดเป็น "ใช่" หรือสถานะบอกว่าหยุด (เช่น "MACHINE STOP")
-        stopped: isStopFlag(get(r, 'stopped')) || (/stop|หยุด/i.test(status) && !/ไม่|non/i.test(status)),
+        // เครื่องหยุด: ใช้คอลัมน์เครื่องหยุด ("หยุด"/"ไม่หยุด") ถ้ามีค่า · ไม่มีค่าค่อยดูสถานะ (เช่น "MACHINE STOP")
+        stopped: stopCell ? isStopFlag(stopCell) : (/stop|หยุด/i.test(status) && !/ไม่|non/i.test(status)),
         time: parseTime(get(r, 'time')),
         problem: String(get(r, 'problem') || '').trim(),
         line: String(get(r, 'line') || '').trim(),
@@ -251,7 +252,7 @@
    * แปลงแถวใบงานเป็น "งานค้าง" ของเว็บนี้ (เฉพาะใบงานที่ยังไม่ปิด และหาเครื่องบนผังเจอ)
    *   machines  รายการเครื่องจักรของผัง
    *   firstSeen Map(id → เวลาที่เห็นครั้งแรก) ใช้แทนเวลาแจ้ง ถ้าชีตไม่มีคอลัมน์เวลา
-   * คืน { jobs, unmatched: [[รหัสในชีต, จำนวนใบงาน], …] }
+   * คืน { jobs, unmatched: [[รหัสในชีต, จำนวนใบงาน], …], unmatchedJobs: [ใบงานเครื่องหยุดที่หารหัสบนผังไม่เจอ] }
    */
   function toJobs(rows, machines, firstSeen = new Map()) {
     const byKey = new Map(machines.map(m => [norm(m.name), m]));
@@ -262,16 +263,28 @@
     const now = Date.now();
     const jobs = [];
     const unmatched = new Map();
+    const unmatchedJobs = [];
     const seen = new Set();
     for (const r of rows) {
       if (!r.open) continue;
       if (maxDays && r.time && now - r.time > maxDays * 864e5) continue;
-      const m = find(r.code);
-      if (!m) { unmatched.set(r.code, (unmatched.get(r.code) || 0) + 1); continue; }
       const id = 'WO:' + (r.wo || `${r.key}:${r.time || ''}:${r.problem}`);
       if (seen.has(id)) continue;                 // แถวซ้ำของใบงานเดียวกัน
       seen.add(id);
       if (!firstSeen.has(id)) firstSeen.set(id, now);
+      const m = find(r.code);
+      if (!m) {
+        unmatched.set(r.code, (unmatched.get(r.code) || 0) + 1);
+        // หารหัสบนผังไม่เจอ: ยังแสดงในรายการเครื่องหยุด (ไม่มีตำแหน่งบนผัง)
+        if (!r.pm) {
+          unmatchedJobs.push({
+            id, source: 'sheet', wo: r.wo, code: r.code, status: 'open', stopped: r.stopped ? 1 : 0,
+            problem: r.problem || r.status || '', line: r.line,
+            created_at: new Date(r.time || firstSeen.get(id)).toISOString(), sheet_status: r.status,
+          });
+        }
+        continue;
+      }
       jobs.push({
         id, source: 'sheet', wo: r.wo, machine_id: m.id, status: 'open',
         pm: !!r.pm,                                // งาน PM: เครื่องเป็นสีเหลือง ไม่นับเป็นเครื่องเสีย
@@ -283,11 +296,23 @@
         sheet_status: r.status,
       });
     }
-    return { jobs, unmatched: [...unmatched] };
+    return { jobs, unmatched: [...unmatched], unmatchedJobs };
+  }
+
+  /** ปิดงานบนผัง (closed = true) / เปิดกลับ (false) — เก็บที่ Apps Script ไม่แก้ข้อมูลในชีต */
+  async function closeJob(wo, closed = true) {
+    let r;
+    try {
+      r = await gsRun('setLayoutJobClosed', getToken(), wo, closed);
+    } catch (err) {
+      throw new Error(String((err && err.message) || err));
+    }
+    if (!r || !r.ok) throw new Error((r && r.error) || 'บันทึกไม่สำเร็จ');
   }
 
   window.SheetFeed = {
-    settings, save, load, toJobs, sourceUrl, parseTime,
+    settings, save, load, toJobs, sourceUrl, parseTime, closeJob,
+    canClose: () => viaAppsScript(),                 // ปิดงานบนผังได้เฉพาะหน้าที่รันใน Apps Script
     enabled: () => viaAppsScript() || !!settings().url,
     viaAppsScript, login, logout, loggedIn: () => !!getToken(), loginRequired: () => loginRequired,
   };

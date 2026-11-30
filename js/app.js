@@ -32,9 +32,13 @@
   /** ป้ายรหัสเครื่อง */
   const tag = (name, bad, cls = '') => `<span class="tag ${bad ? 'bad' : ''} ${cls}">${esc(name)}</span>`;
 
+  /** ภาษาที่แสดง (ปุ่ม TH/EN ในหน้าผังแบบฝัง — ดู js/i18n.js) */
+  const I18N = window.I18N || { lang: 'th', locale: 'th-TH', enable() {} };
+  const isEn = () => I18N.lang === 'en';
+
   function fmtTime(iso, withYear) {
     if (!iso) return '–';
-    return new Date(iso).toLocaleString('th-TH', {
+    return new Date(iso).toLocaleString(I18N.locale, {
       day: 'numeric', month: 'short', ...(withYear ? { year: '2-digit' } : {}),
       hour: '2-digit', minute: '2-digit',
     });
@@ -42,12 +46,13 @@
 
   function fmtDur(ms) {
     const m = Math.max(0, Math.floor(ms / 60000));
-    if (m < 1) return 'ไม่ถึง 1 นาที';
-    if (m < 60) return `${m} นาที`;
+    const en = isEn();
+    if (m < 1) return en ? '< 1 min' : 'ไม่ถึง 1 นาที';
+    if (m < 60) return en ? `${m} min` : `${m} นาที`;
     const h = Math.floor(m / 60);
-    if (h < 24) return `${h} ชม.${m % 60 ? ` ${m % 60} นาที` : ''}`;
+    if (h < 24) return en ? `${h} h${m % 60 ? ` ${m % 60} min` : ''}` : `${h} ชม.${m % 60 ? ` ${m % 60} นาที` : ''}`;
     const d = Math.floor(h / 24);
-    return `${d} วัน${h % 24 ? ` ${h % 24} ชม.` : ''}`;
+    return en ? `${d} d${h % 24 ? ` ${h % 24} h` : ''}` : `${d} วัน${h % 24 ? ` ${h % 24} ชม.` : ''}`;
   }
 
   /** ผู้ใช้กำลังโฟกัส/พิมพ์อยู่ใน element นี้หรือไม่ */
@@ -191,6 +196,13 @@
   // =====================================================================
   //  derived data
   // =====================================================================
+  /** 'N' = แจ้งวันนี้ (ตั้งแต่เที่ยงคืนตามเวลาเครื่อง) · 'O' = ค้างจากวันก่อน */
+  const jobAge = t => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return t >= today.getTime() ? 'N' : 'O';
+  };
+
   function derive() {
     const zoneById = new Map(S.zones.map(z => [z.id, z]));
     const machineById = new Map(S.machines.map(m => [m.id, m]));
@@ -209,9 +221,13 @@
       }
       const m = machineById.get(j.machine_id);
       let b = broken.get(j.machine_id);
-      if (!b) broken.set(j.machine_id, (b = { open: 0, stopped: 0 }));
+      if (!b) broken.set(j.machine_id, (b = { open: 0, stopped: 0, since: Infinity, age: '' }));
       b.open++;
       if (isStopped(j)) b.stopped++;
+      // (N) = งานค้างที่แจ้งวันนี้ · (O) = ค้างจากวันก่อน — ใช้ใบงานที่เก่าที่สุดของเครื่อง (ใบงานจากชีตเท่านั้น)
+      const t = Date.parse(j.created_at);
+      if (t < b.since) b.since = t;
+      if (isSheetJob(j)) b.age = jobAge(b.since);
       const zid = m && zoneById.has(m.zone_id) ? m.zone_id : null;
       if (zid == null) continue;
       let s = zoneStats.get(zid);
@@ -258,8 +274,8 @@
   }
   function stoppedBadge(j) {
     return isStopped(j)
-      ? `<span class="badge badge-danger">${ico('stop')}หยุดทำงาน</span>`
-      : '<span class="badge badge-muted">ยังทำงานได้</span>';
+      ? `<span class="badge badge-danger">${ico('stop')}หยุด</span>`
+      : '<span class="badge badge-run">ไม่หยุด</span>';
   }
 
   // =====================================================================
@@ -349,8 +365,13 @@
     sheetBusy = true;
     try {
       const r = await SheetFeed.load();
-      const { jobs, unmatched } = SheetFeed.toJobs(r.rows, S.machines, woFirstSeen);
-      S.sheet = { jobs, unmatched, rows: r.rows.length, at: new Date(), err: null, cols: r.cols, headers: r.headers };
+      const t = SheetFeed.toJobs(r.rows, S.machines, woFirstSeen);
+      // ใบงานที่เพิ่งกดปิดบนผัง: ซ่อนไว้ก่อน (ข้อมูลที่ดึงมาระหว่างกำลังบันทึกอาจยังมีอยู่)
+      const now = Date.now();
+      for (const [wo, until] of closedLocal) if (until < now) closedLocal.delete(wo);
+      const keep = j => !(j.wo && closedLocal.has(j.wo));
+      const jobs = t.jobs.filter(keep);
+      S.sheet = { jobs, unmatched: t.unmatched, unmatchedJobs: (t.unmatchedJobs || []).filter(keep), rows: r.rows.length, at: new Date(), err: null, cols: r.cols, headers: r.headers };
       detectNewJobs(jobs, true);
     } catch (err) {
       console.warn('[sheet]', err);
@@ -363,6 +384,43 @@
       sheetBusy = false;
       renderAll();
     }
+  }
+
+  // ---------- ปิดงานบนผัง (เครื่องกลับเป็นสีเขียว · ไม่แก้ข้อมูลในชีต) ----------
+  const closedLocal = new Map();          // เลขใบงาน → ซ่อนไว้ถึงเวลานี้ (กันข้อมูลเก่าที่ดึงมาระหว่างบันทึก)
+  const sheetJobByWo = wo => S.sheet.jobs.find(j => j.wo === wo) || (S.sheet.unmatchedJobs || []).find(j => j.wo === wo);
+  async function closeSheetJob(wo) {
+    const j = sheetJobByWo(wo);
+    if (!j || !wo) return;
+    const m = j.machine_id != null ? S.machines.find(x => x.id === j.machine_id) : null;
+    const code = m ? m.name : j.code;
+    if (!await ask(`ปิดงาน ${wo} (${code}) บนผังนี้?\nเครื่องจะแสดงเป็นปกติ (สีเขียว) — ไม่แก้ข้อมูลในชีต`, { ok: 'ปิดงาน', danger: false })) return;
+    closedLocal.set(wo, Date.now() + 5 * 60e3);
+    const undo = { jobs: S.sheet.jobs, unmatchedJobs: S.sheet.unmatchedJobs };
+    S.sheet = { ...S.sheet, jobs: S.sheet.jobs.filter(x => x.wo !== wo), unmatchedJobs: (S.sheet.unmatchedJobs || []).filter(x => x.wo !== wo) };
+    renderAll();
+    if ($('#machine-dialog').open && S.mdOpen != null) {
+      if (S.sheet.jobs.some(x => x.machine_id === S.mdOpen)) openMachine(S.mdOpen); else $('#machine-dialog').close();
+    }
+    try {
+      await SheetFeed.closeJob(wo, true);
+      toast(`ปิดงาน ${wo} แล้ว — แตะเพื่อยกเลิก`, 'ok', { ms: 8000, onClick: () => reopenSheetJob(wo) });
+    } catch (err) {
+      closedLocal.delete(wo);
+      S.sheet = { ...S.sheet, ...undo };
+      renderAll();
+      toast(`ปิดงานไม่สำเร็จ: ${err.message}`, 'error');
+    }
+  }
+  async function reopenSheetJob(wo) {
+    closedLocal.delete(wo);
+    try {
+      await SheetFeed.closeJob(wo, false);
+      toast(`เปิดงาน ${wo} กลับมาแล้ว`, 'info');
+    } catch (err) {
+      toast(`ยกเลิกไม่สำเร็จ: ${err.message}`, 'error');
+    }
+    refreshSheet();
   }
 
   /** หน้าต่างล็อกอินเพื่อดูใบงาน (หน้าผังที่เปิดผ่าน Apps Script) */
@@ -423,7 +481,7 @@
   /** ข้อความสถานะใบงานจากชีต (แสดงใต้ผัง) */
   function sheetStatusText() {
     const s = S.sheet;
-    const t = d => d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const t = d => d.toLocaleTimeString(I18N.locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
     if (s.err) return `⚠ ${s.err}${s.at ? ` (ข้อมูลล่าสุด ${t(s.at)})` : ''}`;
     if (!s.at) return 'กำลังโหลดใบงานจาก Google Sheet…';
     const miss = s.unmatched.length ? ` · ไม่พบรหัสบนผัง ${s.unmatched.length} รหัส` : '';
@@ -754,19 +812,26 @@
   // ---------- ติดตามงาน ----------
   /** นับเครื่องต่อโรง: { total, bad, stopped } */
   function plantCounts(X) {
-    const out = new Map(PLANTS.map(p => [p.id, { total: 0, bad: 0, stopped: 0, pm: 0 }]));
+    const out = new Map(PLANTS.map(p => [p.id, { total: 0, bad: 0, stopped: 0, pm: 0, jobs: 0, stopJobs: 0, runJobs: 0 }]));
     for (const m of S.machines) {
       const c = out.get(m.plant);
       if (!c) continue;
       c.total++;
       const b = X.broken.get(m.id);
-      if (b) { c.bad++; if (b.stopped) c.stopped++; } else if (X.pm && X.pm.has(m.id)) c.pm++;
+      if (b) {
+        c.bad++;
+        c.jobs += b.open;                         // ใบงานค้างทั้งหมด (หยุด + ไม่หยุด)
+        c.stopJobs += b.stopped;                  // ใบงานเครื่องหยุด
+        c.runJobs += b.open - b.stopped;          // ใบงานเครื่องไม่หยุด (ส้ม)
+        if (b.stopped) c.stopped++;
+      } else if (X.pm && X.pm.has(m.id)) c.pm++;
     }
     return out;
   }
 
   const segBtn = (id, label, on, bad) => `<button type="button" data-v="${id}" class="${on ? 'on' : ''}">${esc(label)}${bad ? ` <span class="tab-bad">${bad}</span>` : ''}</button>`;
-  const plantTabs = (active, counts) => PLANTS.map(p => segBtn(p.id, p.name, active === p.id, counts ? counts.get(p.id).bad : 0)).join('');
+  /** key: ตัวเลขบนแท็บ — 'bad' = จำนวนเครื่อง · 'jobs' = จำนวนใบงาน (หน้าผังโรงงาน) */
+  const plantTabs = (active, counts, key = 'bad') => PLANTS.map(p => segBtn(p.id, p.name, active === p.id, counts ? counts.get(p.id)[key] : 0)).join('');
   const plantSeg = (active, counts) => segBtn('all', 'ทุกโรง', active === 'all', 0) + plantTabs(active, counts);
 
   function renderBoard(X) {
@@ -840,23 +905,25 @@
       </table></div>` : '<div class="empty">ไม่มีเครื่องตามเงื่อนไขนี้</div>');
   }
 
-  /** สถานะเครื่อง: 2 = เสีย · 1 = กำลังทำ PM · 0 = ปกติ (ใช้เรียง/กรองรายการ) */
-  const mState = (X, id) => (X.broken.has(id) ? 2 : X.pm && X.pm.has(id) ? 1 : 0);
-  const stateFilter = (f, s) => f === 'all' || (f === 'bad' ? s === 2 : f === 'pm' ? s === 1 : s === 0);
-  const mTag = (X, m) => tag(m.name, X.broken.get(m.id), mState(X, m.id) === 1 ? 'tag-pm' : '');
+  /** สถานะเครื่อง: 3 = หยุด · 2 = มีงานค้างแต่ไม่หยุด (ส้ม) · 1 = กำลังทำ PM · 0 = ปกติ (ใช้เรียง/กรองรายการ) */
+  const mState = (X, id) => { const b = X.broken.get(id); return b ? (b.stopped ? 3 : 2) : X.pm && X.pm.has(id) ? 1 : 0; };
+  // ตัวกรอง: bad = มีงานค้าง (หยุด + ไม่หยุด) · stop = หยุด · run = ไม่หยุด · pm · ok
+  const stateFilter = (f, s) => f === 'all' || (f === 'bad' ? s >= 2 : f === 'stop' ? s === 3 : f === 'run' ? s === 2 : f === 'pm' ? s === 1 : s === 0);
+  const mTag = (X, m) => { const s = mState(X, m.id); return tag(m.name, s === 3, s === 2 ? 'tag-run' : s === 1 ? 'tag-pm' : ''); };
 
   function machineBadge(b, pm) {
     if (!b && pm) return '<span class="badge badge-pm badge-dot">กำลังทำ PM</span>';
     if (!b) return '<span class="badge badge-ok badge-dot">ปกติ</span>';
     return b.stopped
-      ? `<span class="badge badge-danger">${ico('stop')}เสีย หยุดทำงาน</span>`
-      : '<span class="badge badge-danger badge-dot">เสีย</span>';
+      ? `<span class="badge badge-danger">${ico('stop')}หยุด</span>`
+      : '<span class="badge badge-run badge-dot">ไม่หยุด</span>';
   }
 
   /** หน้าต่างรายละเอียดเครื่องจักร (เปิดจากผัง) */
   function openMachine(id) {
     const m = S.machines.find(x => x.id === id);
     if (!m) return;
+    S.mdOpen = id;
     const X = derive();
     const b = X.broken.get(id);
     const open = X.open.filter(j => j.machine_id === id);
@@ -865,24 +932,27 @@
     const canClose = !S.embed && Auth.can('job:close');
     $('#md-name').innerHTML = tag(m.name, b, 'tag-lg');
     $('#md-body').innerHTML = `
-      <div class="m-banner ${b ? 'bad' : X.pm.has(id) ? 'pm' : 'ok'}">${b ? (b.stopped ? ico('stop') + 'เสีย เครื่องหยุดทำงาน' : ico('alert') + 'เสีย มีงานค้าง') : X.pm.has(id) ? ico('wrench') + 'กำลังทำ PM (บำรุงรักษาตามแผน)' : ico('check-circle') + 'ปกติ'}</div>
+      <div class="m-banner ${b ? (b.stopped ? 'bad' : 'run') : X.pm.has(id) ? 'pm' : 'ok'}">${b ? (b.stopped ? ico('stop') + 'เครื่องหยุด' : ico('alert') + 'เครื่องไม่หยุด (มีงานค้าง)') : X.pm.has(id) ? ico('wrench') + 'กำลังทำ PM (บำรุงรักษาตามแผน)' : ico('check-circle') + 'ปกติ'}</div>
       <dl class="dl">
         <dt>รายละเอียด</dt><dd>${esc(m.detail) || '–'}</dd>
         <dt>โรง</dt><dd>${esc(plantName(m.plant))}</dd>
         <dt>โซน</dt><dd>${esc(z ? z.name : 'ไม่ระบุโซน')}</dd>
       </dl>
       ${open.length ? `<h3>งานค้าง (${open.length})</h3>${open.map(j => `
-        <div class="m-job${j.pm ? ' pm' : ''}">
-          <div class="job-top"><b>${esc(jobNo(j))} ${esc(j.problem)}</b>${j.pm ? '<span class="badge badge-pm">PM</span>' : stoppedBadge(j)}</div>
+        <div class="m-job${j.pm ? ' pm' : isSheetJob(j) && !isStopped(j) ? ' run' : ''}">
+          <div class="job-top"><b translate="no">${esc(jobNo(j))}${isSheetJob(j) && !j.pm ? ` (${jobAge(Date.parse(j.created_at))})` : ''} ${esc(j.problem)}</b>${j.pm ? '<span class="badge badge-pm">PM</span>' : stoppedBadge(j)}</div>
           <div class="job-meta"><span>${ico('clock')}${fmtTime(j.created_at)}</span><span>${j.pm ? 'เริ่ม' : 'ค้าง'} ${fmtDur(Date.now() - Date.parse(j.created_at))}</span>${j.reported_by ? `<span>${ico('user')}${esc(j.reported_by)}</span>` : ''}${isSheetJob(j) && j.sheet_status ? `<span>สถานะ: ${esc(j.sheet_status)}</span>` : ''}</div>
           ${isSheetJob(j)
-            ? '<p class="muted small" style="margin:0">ใบงานจาก Monitoring Center (Google Sheet) · ปิดงานที่ระบบนั้น</p>'
+            ? (SheetFeed.canClose() && j.wo
+              ? `<button type="button" class="btn btn-ok btn-block" data-close-wo="${esc(j.wo)}">${ico('check')}ปิดงานบนผัง</button>
+                 <p class="muted small" style="margin:6px 0 0">ใบงานจาก Monitoring Center · ปิดบนผังนี้เท่านั้น ข้อมูลในชีตไม่เปลี่ยน</p>`
+              : '<p class="muted small" style="margin:0">ใบงานจาก Monitoring Center (Google Sheet) · ปิดงานที่ระบบนั้น</p>')
             : `<button type="button" class="btn ${canClose ? 'btn-ok' : ''} btn-block" data-job="${j.id}">${canClose ? ico('wrench') + 'ดำเนินการ / ปิดงาน' : 'ดูรายละเอียดงาน'}</button>`}
         </div>`).join('')}` : ''}
       <h3>ประวัติซ่อมล่าสุด</h3>
       ${hist.length ? hist.map(j => `
         <button type="button" class="mini-job" data-job="${j.id}">
-          <span class="mini-main"><b>#${j.id} ${esc(j.problem)}</b><span class="muted small">${esc(j.note || '')}</span></span>
+          <span class="mini-main" translate="no"><b>#${j.id} ${esc(j.problem)}</b><span class="muted small">${esc(j.note || '')}</span></span>
           <span class="mini-side"><span class="muted small">ปิด ${fmtTime(j.closed_at, true)}</span></span>
         </button>`).join('') : '<p class="muted">ยังไม่มีประวัติ</p>'}`;
     $('#md-actions').innerHTML = !S.embed && Auth.can('job:create')
@@ -1178,15 +1248,21 @@
     if (S.lZone != null && !X.zoneById.has(S.lZone)) S.lZone = null;
     syncLayoutSide();
     const sum = [...counts].filter(([id]) => all || id === S.lPlant)
-      .reduce((a, [, c]) => ({ total: a.total + c.total, bad: a.bad + c.bad, stopped: a.stopped + c.stopped, pm: a.pm + c.pm }), { total: 0, bad: 0, stopped: 0, pm: 0 });
-    const allBad = [...counts.values()].reduce((a, c) => a + c.bad, 0);
-    patch($('#l-plant'), 'lplant', [S.lPlant, [...counts]],
-      () => segBtn('all', 'รวมทุกโรง', all, allBad) + plantTabs(S.lPlant, counts), { keepFocus: true });
+      .reduce((a, [, c]) => ({ total: a.total + c.total, bad: a.bad + c.bad, stopped: a.stopped + c.stopped, pm: a.pm + c.pm, jobs: a.jobs + c.jobs, stopJobs: a.stopJobs + c.stopJobs, runJobs: a.runJobs + c.runJobs }), { total: 0, bad: 0, stopped: 0, pm: 0, jobs: 0, stopJobs: 0, runJobs: 0 });
+    // ตัวเลข "หยุด" นับเป็นจำนวนใบงาน (เครื่องเดียวมี 2 ใบ = 2) · รวมทุกโรงนับใบงานที่รหัสไม่มีบนผังด้วย
+    const nomapAll = useSheet() ? (S.sheet.unmatchedJobs || []).length : 0;
+    const allJobs = [...counts.values()].reduce((a, c) => a + c.jobs, 0) + nomapAll;
+    patch($('#l-plant'), 'lplant', [S.lPlant, [...counts], allJobs],
+      () => segBtn('all', 'รวมทุกโรง', all, allJobs) + plantTabs(S.lPlant, counts, 'jobs'), { keepFocus: true });
     layoutMap.setPlant(all ? PLANTS : plantById(S.lPlant));
     layoutMap.render({ zones: S.zones, machines: S.machines, broken: X.broken, pm: X.pm, stats: X.zoneStats, flash: X.flash, filterZone: S.lZone });
     $('#l-ok').textContent = sum.total - sum.bad - sum.pm;
-    $('#l-bad').textContent = sum.bad;
-    $('#l-stop').textContent = sum.stopped;
+    // ใบงานเครื่องหยุดที่หารหัสบนผังไม่เจอ: แสดงในรายการเครื่องหยุด (ผังรวมทุกโรงเท่านั้น เพราะไม่รู้ว่าอยู่โรงไหน)
+    const nomap = all && useSheet() ? (S.sheet.unmatchedJobs || []) : [];
+    const nomapStop = nomap.filter(isStopped), nomapRun = nomap.filter(j => !isStopped(j));
+    // นับเป็นจำนวนใบงาน (รวมรหัสที่ไม่มีบนผัง): เครื่องหยุด = แดง · เครื่องไม่หยุด = ส้ม
+    $('#l-bad').textContent = sum.stopJobs + nomapStop.length;
+    $('#l-run').textContent = sum.runJobs + nomapRun.length;
     $('#l-pm').textContent = sum.pm;
     $('#l-hint').textContent = all
       ? 'แตะชื่อโรงเพื่อเปิดผังโรงนั้น · แตะเครื่องเพื่อดูรายละเอียด'
@@ -1199,12 +1275,21 @@
     const pmList = layoutAlerts(X, inScope, true);          // กำลังทำ PM (แสดงต่อท้าย สีเหลือง)
     const now = Date.now();
     const bc = $('#l-bad-count');
-    bc.textContent = alerts.length;
-    bc.classList.toggle('zero', !alerts.length);
-    $('#l-side-sub').textContent = alerts.length || pmList.length
-      ? [sum.stopped ? `หยุด ${sum.stopped}` : '', pmList.length ? `PM ${pmList.length}` : '', all ? 'ทุกโรง' : plantName(S.lPlant)].filter(Boolean).join(' · ')
+    // หัวรายการ "เครื่องหยุด" = ใบงานเครื่องหยุด · ใบงานเครื่องไม่หยุด (ส้ม) บอกในบรรทัดย่อ
+    const stopCount = alerts.reduce((n, a) => n + a.jobs.filter(isStopped).length, 0) + nomapStop.length;
+    const runCount = alerts.reduce((n, a) => n + a.jobs.filter(j => !isStopped(j)).length, 0) + nomapRun.length;
+    bc.textContent = stopCount;
+    bc.classList.toggle('zero', !stopCount);
+    // (N) แจ้งวันนี้ · (O) ค้างจากวันก่อน — ป้ายเครื่องใช้ใบงานที่เก่าที่สุด ตัวเลขด้านบนนับทีละใบงาน
+    const ageOf = a => (isSheetJob(a.latest) ? jobAge(a.since) : '');
+    const ages = alerts.flatMap(a => a.jobs.filter(isSheetJob).map(j => jobAge(Date.parse(j.created_at))))
+      .concat(nomap.map(j => jobAge(Date.parse(j.created_at))));
+    const nN = ages.filter(x => x === 'N').length, nO = ages.filter(x => x === 'O').length;
+    $('#l-side-sub').textContent = stopCount || runCount || pmList.length
+      ? [nN ? `(N) ${nN}` : '', nO ? `(O) ${nO}` : '', runCount ? `ไม่หยุด ${runCount}` : '', pmList.length ? `PM ${pmList.length}` : '', all ? 'ทุกโรง' : plantName(S.lPlant)].filter(Boolean).join(' · ')
       : '';
-    const rows = alerts.concat(pmList).map(a => [a.m.id, a.stopped, a.jobs.length, a.latest.problem, a.latest.wo, Math.floor((now - a.since) / 60000)]);
+    const rows = alerts.concat(pmList).map(a => [a.m.id, a.stopped, a.jobs.length, a.latest.problem, a.latest.wo, Math.floor((now - a.since) / 60000)])
+      .concat(nomap.map(j => [j.wo, j.code, Math.floor((now - Date.parse(j.created_at)) / 60000)]));
     if (useSheet()) {
       $('#l-update').textContent = sheetStatusText();
       $('#l-update').classList.toggle('err', !!S.sheet.err);
@@ -1217,15 +1302,31 @@
       const age = now - a.since;
       const more = a.jobs.length > 1 ? ` (+${a.jobs.length - 1} งาน)` : '';
       const badge = isPm ? '<span class="badge badge-pm">PM</span>'
-        : a.stopped ? `<span class="badge badge-danger">${ico('stop')}หยุด</span>` : '';
-      return `<button type="button" class="l-alert ${isPm ? 'pm' : a.stopped ? 'stop' : ''}" data-mid="${a.m.id}" title="แสดงตำแหน่งบนผัง">
-        <span class="l-alert-top">${isPm ? `<span class="tag tag-pm">${esc(a.m.name)}</span>` : tag(a.m.name, true)}${badge}<span class="l-age ${!isPm && age > 4 * 3600e3 ? 'age-bad' : ''}">${isPm ? 'เริ่ม PM' : 'ค้าง'} ${fmtDur(age)}</span></span>
+        : a.stopped ? `<span class="badge badge-danger">${ico('stop')}หยุด</span>` : '<span class="badge badge-run">ไม่หยุด</span>';
+      const code = a.m.name + (ageOf(a) ? ` (${ageOf(a)})` : '');
+      return `<button type="button" class="l-alert ${isPm ? 'pm' : a.stopped ? 'stop' : 'run'}" data-mid="${a.m.id}" title="แสดงตำแหน่งบนผัง">
+        <span class="l-alert-top">${isPm ? `<span class="tag tag-pm">${esc(a.m.name)}</span>` : a.stopped ? tag(code, true) : tag(code, false, 'tag-run')}${badge}<span class="l-age ${!isPm && age > 4 * 3600e3 ? 'age-bad' : ''}">${isPm ? 'เริ่ม PM' : 'ค้าง'} ${fmtDur(age)}</span></span>
         <span class="l-alert-loc">${esc(locText(X, a.m))}</span>
-        <span class="l-alert-prob">${isSheetJob(a.latest) && a.latest.wo ? `<b>${esc(a.latest.wo)}</b> ` : ''}${esc(a.latest.problem)}${more}</span>
+        <span class="l-alert-prob">${isSheetJob(a.latest) && a.latest.wo ? `<b>${esc(a.latest.wo)}</b> ` : ''}<span translate="no">${esc(a.latest.problem)}</span>${more ? `<span>${more}</span>` : ''}</span>
       </button>`;
     };
-    patch($('#l-alerts'), 'lalerts', [rows, S.lPlant], () => (alerts.length || pmList.length)
-      ? alerts.map(a => alertHtml(a, false)).join('') + pmList.map(a => alertHtml(a, true)).join('')
+    // รหัสในใบงานที่ไม่มีบนผัง (กดเพื่อปิดงาน)
+    const nomapHtml = j => {
+      const age = now - Date.parse(j.created_at);
+      const line = j.line && !/^#/.test(j.line) ? `ไลน์ ${j.line}` : '';
+      const stop = isStopped(j);
+      const code = `${j.code} (${jobAge(Date.parse(j.created_at))})`;
+      return `<button type="button" class="l-alert ${stop ? 'stop' : 'run'} nomap" ${j.wo ? `data-close-wo="${esc(j.wo)}"` : ''} title="${j.wo ? 'รหัสนี้ไม่มีบนผัง — กดเพื่อปิดงาน' : 'รหัสนี้ไม่มีบนผัง'}">
+        <span class="l-alert-top"><span translate="no">${stop ? tag(code, true) : tag(code, false, 'tag-run')}</span>${stop ? '' : '<span class="badge badge-run">ไม่หยุด</span>'}<span class="badge badge-muted">ไม่พบบนผัง</span><span class="l-age ${age > 4 * 3600e3 ? 'age-bad' : ''}">ค้าง ${fmtDur(age)}</span></span>
+        ${line ? `<span class="l-alert-loc">${esc(line)}</span>` : ''}
+        <span class="l-alert-prob">${j.wo ? `<b>${esc(j.wo)}</b> ` : ''}<span translate="no">${esc(j.problem)}</span></span>
+      </button>`;
+    };
+    patch($('#l-alerts'), 'lalerts', [rows, S.lPlant], () => (alerts.length || pmList.length || nomap.length)
+      // เรียง: หยุด (แดง) → ไม่หยุด (ส้ม) → PM (เหลือง) · รหัสที่ไม่มีบนผังต่อท้ายกลุ่มของตัวเอง
+      ? alerts.filter(a => a.stopped).map(a => alertHtml(a, false)).join('') + nomapStop.map(nomapHtml).join('')
+        + alerts.filter(a => !a.stopped).map(a => alertHtml(a, false)).join('') + nomapRun.map(nomapHtml).join('')
+        + pmList.map(a => alertHtml(a, true)).join('')
       : `<div class="l-empty">${ico('check-circle')}<b>ทุกเครื่องปกติ</b><span>ไม่มีงานซ่อมค้าง${all ? '' : `ใน${esc(plantName(S.lPlant))}`}</span></div>`);
 
     // ตารางเครื่องจักร
@@ -1312,7 +1413,7 @@
     const t = $('#l-side-toggle');
     t.hidden = !float;
     t.setAttribute('aria-expanded', open);
-    t.title = open ? 'ซ่อนรายการ' : 'แสดงรายการเครื่องเสีย';
+    t.title = open ? 'ซ่อนรายการ' : 'แสดงรายการเครื่องหยุด';
     t.setAttribute('aria-label', t.title);
   }
 
@@ -1330,11 +1431,23 @@
   /** โหมดฝัง (?embed=layout): แสดงผังโรงงานอย่างเดียว ไม่ต้องล็อกอิน และดูได้อย่างเดียว */
   function startEmbed() {
     document.documentElement.classList.add('embed');
+    // ปุ่ม TH / EN: เปลี่ยนภาษาแล้ววาดใหม่ (วันที่/ระยะเวลาเปลี่ยนตามภาษา)
+    I18N.enable();
+    document.addEventListener('mtn:lang', () => {
+      sigs.clear();
+      renderAll();
+      syncLayoutFull();
+      if ($('#machine-dialog').open && S.mdOpen != null) openMachine(S.mdOpen);
+    });
     S.user = { name: 'จอแสดงผล', role: 'viewer' };
     $('#view-login').hidden = true;
     $('#view-app').hidden = false;
     S.view = S.section = 'layout';
     $$('.view').forEach(el => { el.hidden = el.id !== 'view-layout'; });
+    // แบบแปลน (layout-data.js) เปลี่ยน → ใช้โซน/เครื่องจักรชุดใหม่ (หน้าผังนี้ดูอย่างเดียว ไม่มีการแก้เครื่องในเบราว์เซอร์)
+    if (store.mode === 'local' && store.syncLayout) {
+      try { store.syncLayout(); } catch (err) { console.warn('[layout]', err); }
+    }
     setConn(true);
     refresh({ meta: true });
     startPolling();
@@ -1820,6 +1933,8 @@
       $('#layout-map').scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
     $('#l-alerts').addEventListener('click', e => {
+      const c = e.target.closest('[data-close-wo]');      // รหัสไม่มีบนผัง: กดเพื่อปิดงาน
+      if (c) { closeSheetJob(c.dataset.closeWo); return; }
       const b = e.target.closest('[data-mid]');
       if (!b) return;
       const id = Number(b.dataset.mid);
@@ -1990,7 +2105,9 @@
       if (e.target === mdlg) { mdlg.close(); return; }
       const j = e.target.closest('[data-job]');
       const r = e.target.closest('[data-report]');
-      if (j) { mdlg.close(); openJob(Number(j.dataset.job)); }
+      const cw = e.target.closest('[data-close-wo]');
+      if (cw) closeSheetJob(cw.dataset.closeWo);              // ใบงานจากชีต: ปิดบนผัง
+      else if (j) { mdlg.close(); openJob(Number(j.dataset.job)); }
       else if (r) {
         mdlg.close();
         const m = S.machines.find(x => x.id === Number(r.dataset.report));

@@ -218,6 +218,24 @@
       return old.length ? 'migrated' : 'seeded';
     }
 
+    /**
+     * หน้าผังแบบฝัง (ดูอย่างเดียว): ถ้าแบบแปลนใน js/layout-data.js เปลี่ยน → โหลดโซน/เครื่องจักรใหม่
+     * (แก้ layout-data.js แล้วอัปขึ้น GitHub ทุกจอที่เปิดผังจะเห็นของใหม่เอง) — คืน true ถ้าโหลดใหม่
+     */
+    syncLayout() {
+      const { zones, machines } = window.PLANT_LAYOUT.build();
+      const text = JSON.stringify([zones, machines]);
+      let h = 0;
+      for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0;
+      const sig = text.length + ':' + h;
+      if (localStorage.getItem(this.p + 'layoutSig') === sig) return false;
+      ['zones', 'machines'].forEach(t => localStorage.removeItem(this.p + 'seq.' + t));
+      this._set('zones', zones);
+      this._set('machines', machines);
+      localStorage.setItem(this.p + 'layoutSig', sig);
+      return true;
+    }
+
     /** โหลดโซน/เครื่องจักรจากแบบแปลนใหม่ทั้งหมด และล้างงานแจ้งซ่อม */
     seedLayout() {
       const { zones, machines } = window.PLANT_LAYOUT.build();

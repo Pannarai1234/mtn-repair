@@ -365,9 +365,12 @@
           this.clips.push(cp);
           attrs = { 'clip-path': `url(#${id})` };
         }
+        // plant.cropHide: พื้นที่ในกรอบที่ไม่ให้แสดงเครื่อง/โซน (เช่น ขยายกรอบไปหาเครื่องบางกลุ่ม แต่ไม่เอากลุ่มข้าง ๆ)
+        const hide = (fr && part.plant.cropHide) || [];
+        const inRect = (cx, cy, r) => cx > r[0] && cx < r[0] + r[2] && cy > r[1] && cy < r[1] + r[3];
         part.inside = !fr ? () => true : o => {
           const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
-          return cx > fr[0] && cx < fr[0] + fr[2] && cy > fr[1] && cy < fr[1] + fr[3];
+          return inRect(cx, cy, fr) && !hide.some(r => inRect(cx, cy, r));
         };
         part.gA = mk('g', attrs, this.gArch);
         part.gZ = mk('g', attrs, this.gZones);
@@ -400,6 +403,7 @@
       g._name = mk('tspan', { class: 'pn' }, g._text);
       g._ok = mk('tspan', { class: 'pk' }, g._text);
       g._bad = mk('tspan', { class: 'pb' }, g._text);
+      g._run = mk('tspan', { class: 'pr' }, g._text);
       g._pm = mk('tspan', { class: 'pp' }, g._text);
       g._go = mk('tspan', { class: 'pg' }, g._text);
       g._name.textContent = part.plant.name;
@@ -409,12 +413,17 @@
     }
 
     _renderTitles(o) {
-      const cnt = new Map(this.parts.map(p => [p.plant.id, { total: 0, bad: 0, stop: 0, pm: 0 }]));
+      const cnt = new Map(this.parts.map(p => [p.plant.id, { total: 0, bad: 0, stop: 0, pm: 0, stopJobs: 0, runJobs: 0 }]));
       for (const m of this.allMachines) {       // นับทุกเครื่องของโรง รวมที่อยู่นอกกรอบอาคาร
         const c = cnt.get(m.plant);
         const b = o.broken && o.broken.get(m.id);
         c.total++;
-        if (b) { c.bad++; if (b.stopped) c.stop++; } else if (o.pm && o.pm.get(m.id)) c.pm++;
+        if (b) {
+          c.bad++;
+          if (b.stopped) c.stop++;
+          c.stopJobs += b.stopped || 0;                       // ใบงานเครื่องหยุด
+          c.runJobs += Math.max(0, (b.open || 1) - (b.stopped || 0));   // ใบงานเครื่องไม่หยุด (ส้ม)
+        } else if (o.pm && o.pm.get(m.id)) c.pm++;
       }
       for (const [id, g] of this.titles) {
         const c = cnt.get(id);
@@ -422,9 +431,11 @@
         g.classList.toggle('bad', c.bad > 0);
         g.classList.toggle('stop', c.stop > 0);
         g._ok.textContent = `   ปกติ ${ok}`;
-        g._bad.textContent = c.bad ? `   เสีย ${c.bad}${c.stop ? ` (หยุด ${c.stop})` : ''}` : '';
+        // "หยุด n" / "ไม่หยุด n" = จำนวนใบงานค้าง (ปกติ n = จำนวนเครื่อง)
+        g._bad.textContent = c.stopJobs ? `   หยุด ${c.stopJobs}` : '';
+        g._run.textContent = c.runJobs ? `   ไม่หยุด ${c.runJobs}` : '';
         g._pm.textContent = c.pm ? `   PM ${c.pm}` : '';
-        const label = `${g._name.textContent}: ปกติ ${ok} เครื่อง${c.bad ? ` เสีย ${c.bad} เครื่อง` : ''}${c.pm ? ` กำลังทำ PM ${c.pm} เครื่อง` : ''} — แตะเพื่อเปิดผังโรงนี้`;
+        const label = `${g._name.textContent}: ปกติ ${ok} เครื่อง${c.stopJobs ? ` หยุด ${c.stopJobs} งาน` : ''}${c.runJobs ? ` ไม่หยุด ${c.runJobs} งาน` : ''}${c.pm ? ` กำลังทำ PM ${c.pm} เครื่อง` : ''} — แตะเพื่อเปิดผังโรงนี้`;
         g._title.textContent = label;
         g.setAttribute('aria-label', label);
       }
@@ -504,7 +515,7 @@
         this.host.appendChild(this.outEl);
       }
       this.outEl.hidden = !bad.length;
-      const kind = m => (isPm(m) ? 'pm' : o.broken.get(m.id).stopped ? 'stop' : '');
+      const kind = m => (isPm(m) ? 'pm' : o.broken.get(m.id).stopped ? 'stop' : 'run');
       const sig = bad.map(m => `${m.id}:${m.name}:${kind(m)}`).join('|');
       if (sig === this.outSig) return;
       this.outSig = sig;
@@ -512,7 +523,8 @@
       const anyBad = bad.some(isBad), anyPm = bad.some(isPm);
       this.outEl.classList.toggle('pm', anyPm && !anyBad);
       const lab = document.createElement('span');
-      lab.textContent = anyBad && anyPm ? 'นอกอาคาร' : anyPm ? 'PM นอกอาคาร' : 'เสียนอกอาคาร';
+      const kinds = new Set(bad.map(kind));
+      lab.textContent = kinds.size > 1 ? 'นอกอาคาร' : anyPm ? 'PM นอกอาคาร' : kinds.has('stop') ? 'หยุดนอกอาคาร' : 'ไม่หยุดนอกอาคาร';
       this.outEl.appendChild(lab);
       for (const m of bad) {
         const b = document.createElement('button');
@@ -587,6 +599,7 @@
         const pm = !b && o.pm && o.pm.get(m.id);
         g.classList.toggle('bad', !!b);
         g.classList.toggle('stop', !!(b && b.stopped));
+        g.classList.toggle('run', !!(b && !b.stopped));      // มีงานค้างแต่เครื่องไม่หยุด = ส้ม
         g.classList.toggle('pm', !!pm);
         g.classList.toggle('verify', this.editable && !!m.verify);
         g.classList.toggle('dim', o.filterZone != null && m.zone_id !== o.filterZone);
@@ -596,7 +609,7 @@
           if (g._code.textContent !== m.name) g._code.textContent = m.name;
           const det = m.detail && m.detail !== m.name ? m.detail : '';
           if (g._det.textContent !== det) g._det.textContent = det;
-          const status = b ? `เสีย — งานค้าง ${b.open}${b.stopped ? ' (เครื่องหยุด)' : ''}` : pm ? 'กำลังทำ PM' : 'ปกติ';
+          const status = b ? `${b.stopped ? 'หยุด' : 'เสีย'} — งานค้าง ${b.open}` : pm ? 'กำลังทำ PM' : 'ปกติ';
           const label = `${m.name}${det ? ' ' + det : ''} — ${status}${this.editable && m.verify ? ' — รอตรวจรหัส' : ''}`;
           if (g._title.textContent !== label) { g._title.textContent = label; g.setAttribute('aria-label', label); }
         }
@@ -659,10 +672,12 @@
         this.pins.set(m.id, p);
       }
       p.classList.toggle('stop', !!(b && b.stopped));
+      p.classList.toggle('run', !!(b && !b.stopped));
       p.classList.toggle('pm', !b);
       p._m = m;
       if (p._t) {
-        const txt = m.name + (b ? (b.stopped ? ' หยุด' : '') : ' PM');
+        // b.age: 'N' = แจ้งวันนี้ · 'O' = ค้างจากวันก่อน (ดู derive() ใน app.js)
+        const txt = m.name + (b ? (b.age ? ` (${b.age})` : b.stopped ? ' หยุด' : '') : ' PM');
         if (p._t.textContent !== txt) p._t.textContent = txt;
         const w = txt.length * 7.2 + 16;
         p._bg.setAttribute('x', -w / 2);
