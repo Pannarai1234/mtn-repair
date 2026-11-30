@@ -301,13 +301,18 @@
             <div class="map-tools">
               <input type="search" id="l-search" class="search" list="machine-codes" placeholder="หารหัสเครื่องบนผัง" aria-label="ค้นหาเครื่องบนผัง" autocomplete="off">
               <button type="button" class="btn btn-soft" id="l-full" aria-pressed="false" title="ขยายผังเต็มจอ"><svg class="ico" aria-hidden="true"><use href="#i-full"/></svg><span>เต็มจอ</span></button>
+              <!-- ภาษา (แสดงเฉพาะหน้าผังแบบฝัง — ดู js/i18n.js) -->
+              <div class="seg lang-seg" role="group" aria-label="Language">
+                <button type="button" data-set-lang="th" class="on" aria-pressed="true" title="ภาษาไทย">TH</button>
+                <button type="button" data-set-lang="en" aria-pressed="false" title="English">EN</button>
+              </div>
             </div>
           </div>
           <div class="layout-body">
             <div id="layout-map"></div>
-            <aside class="l-side" aria-label="เครื่องที่เสีย">
+            <aside class="l-side" aria-label="เครื่องที่หยุด">
               <div class="l-side-head">
-                <h2 class="card-title">เครื่องเสีย <span class="count count-bad" id="l-bad-count">0</span></h2>
+                <h2 class="card-title">เครื่องหยุด <span class="count count-bad" id="l-bad-count">0</span></h2>
                 <span class="muted small" id="l-side-sub"></span>
                 <button type="button" class="l-side-toggle" id="l-side-toggle" hidden><svg class="ico" aria-hidden="true"><use href="#i-chevron"/></svg></button>
               </div>
@@ -316,9 +321,11 @@
           </div>
           <div class="legend">
             <span><i class="lg lg-ok"></i>ปกติ / ปิดงานแล้ว <b id="l-ok">0</b></span>
-            <span><i class="lg lg-bad"></i>เสีย (มีงานค้าง) <b id="l-bad">0</b></span>
-            <span><i class="lg lg-stop"></i>เครื่องหยุด <b id="l-stop">0</b></span>
+            <!-- 3 สถานะ: ปกติ · เครื่องหยุด (ใบงาน MACHINE STOP ที่ค้าง) · กำลังทำ PM -->
+            <span><i class="lg lg-bad"></i>เครื่องหยุด <b id="l-bad">0</b></span>
+            <span><i class="lg lg-run"></i>เครื่องไม่หยุด <b id="l-run">0</b></span>
             <span><i class="lg lg-pm"></i>กำลังทำ PM <b id="l-pm">0</b></span>
+            <span class="muted small">(N) = แจ้งวันนี้ · (O) = ค้างจากวันก่อน</span>
             <span class="muted" id="l-hint"></span>
             <span class="muted small" id="l-update"></span>
             <button type="button" class="btn btn-soft btn-sm" id="l-login" hidden></button>
@@ -333,7 +340,8 @@
             <div class="filters">
               <div class="seg" id="l-status" role="group" aria-label="กรองสถานะเครื่อง">
                 <button type="button" data-v="all" class="on">ทั้งหมด</button>
-                <button type="button" data-v="bad">เสีย</button>
+                <button type="button" data-v="stop">หยุด</button>
+                <button type="button" data-v="run">ไม่หยุด</button>
                 <button type="button" data-v="pm">PM</button>
                 <button type="button" data-v="ok">ปกติ</button>
               </div>
@@ -485,6 +493,7 @@
 
 <script src="js/config.js"></script>
 <script src="js/layout-data.js"></script>
+<script src="js/i18n.js"></script>
 <script src="js/auth.js"></script>
 <script src="js/store.js"></script>
 <script src="js/sound.js"></script>
