@@ -33,10 +33,15 @@
   --m-ok: #86dbad;
   --m-ok-line: #2c9a66;
   --m-ok-text: #0a3b25;
-  --m-pm: #f6c533;          /* กำลังทำ PM = เหลือง */
-  --m-pm-line: #a77a00;
-  --m-pm-text: #3d2c00;
-  --m-pm-soft: #fff6d6;
+  --m-run: #f5892a;         /* มีงานค้างแต่เครื่องไม่หยุด = ส้ม */
+  --m-run-2: #fbbf86;
+  --m-run-line: #b14f00;
+  --m-run-text: #3d1800;
+  --m-run-soft: #fff0e2;
+  --m-pm: #ffe11a;          /* กำลังทำ PM = เหลืองสด (ต่างจากส้มของเครื่องไม่หยุด) */
+  --m-pm-line: #9a8400;
+  --m-pm-text: #332b00;
+  --m-pm-soft: #fffbd6;
   --m-bad: #de3b40;
   --m-bad-2: #f79a9d;
   --m-bad-line: #95181d;
@@ -90,10 +95,15 @@
   --m-ok: #1f7d51;
   --m-ok-line: #4fca90;
   --m-ok-text: #e2f9ec;
-  --m-pm: #e3b21e;
-  --m-pm-line: #ffe17a;
-  --m-pm-text: #2a1e00;
-  --m-pm-soft: #3a3110;
+  --m-run: #e57a1e;
+  --m-run-2: #9c4c10;
+  --m-run-line: #ffbe80;
+  --m-run-text: #2a1000;
+  --m-run-soft: #3a2412;
+  --m-pm: #f2d800;
+  --m-pm-line: #fff27a;
+  --m-pm-text: #2a2400;
+  --m-pm-soft: #38340e;
   --m-bad: #e0444a;
   --m-bad-2: #8d1b21;
   --m-bad-line: #ff9c9f;
@@ -656,11 +666,20 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 .layout-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
 .layout-head .map-tools { margin-left: auto; }
 .layout-head .btn { min-height: 42px; white-space: nowrap; }
+/* ปุ่มภาษา TH / EN (เฉพาะหน้าผังแบบฝัง) */
+.lang-seg { display: none; flex: none; }
+.embed .lang-seg { display: inline-flex; }
+.embed.lang-host .lang-seg { display: none; }       /* อยู่ในเว็บ Monitoring Center: ใช้ปุ่มภาษาของเว็บนั้น */
+.lang-seg button { min-height: 34px; padding: 0 11px; font-size: .86rem; letter-spacing: .03em; }
+.layout-head .lang-seg { width: auto; }                 /* จอมือถือ: ไม่ยืดเต็มแถวเหมือนแท็บโรง */
+.layout-head .lang-seg button { flex: none; }
 .layout-body { position: relative; flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 #layout-map.pmap { height: 100%; min-height: 0; }
 #view-layout .legend { margin: 0; }
 #l-update { margin-left: auto; }
 #l-update.err { color: var(--danger); font-weight: 600; }
+/* ใต้ผัง: ไม่แสดงคำแนะนำ และเวลาอัปเดต — แสดงเฉพาะตอนอ่านชีตไม่ได้ (ข้อความสีแดง) */
+#l-hint, #l-update:not(.err) { display: none; }
 .lg-stop { background: var(--stop-a); border: 1.5px solid var(--m-bad-line); }
 .lg-pm { background: var(--m-pm); border: 1.5px solid var(--m-pm-line); }
 .badge-pm { background: var(--m-pm); color: var(--m-pm-text); }
@@ -668,6 +687,21 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 .m-banner.pm { background: var(--m-pm); color: var(--m-pm-text); }
 .l-alert.pm { border-color: var(--m-pm-line); border-left-color: var(--m-pm); background: var(--m-pm-soft); }
 .part-name .pp { fill: var(--m-pm-line); }
+/* เครื่องไม่หยุด (มีงานค้าง) = ส้ม */
+.m.run .m-box { fill: var(--m-run); stroke: var(--m-run-line); stroke-width: 1.6; animation: m-blink-run 1.6s ease-in-out infinite; }
+.m.run .m-code, .m.run .m-det { fill: var(--m-run-text); opacity: 1; }
+@keyframes m-blink-run { 50% { fill: var(--m-run-2); } }
+.pin.run .pin-bg, .pin.run .pin-dot { fill: var(--m-run); stroke: var(--m-run-line); animation: none; }
+.pin.run .pin-text { fill: var(--m-run-text); }
+.part-name .pr { fill: var(--m-run-line); }
+.lg-run { background: var(--m-run); border: 1.5px solid var(--m-run-line); }
+.badge-run { background: var(--m-run); color: var(--m-run-text); }
+.tag-run { background: var(--m-run); border-color: var(--m-run-line); color: var(--m-run-text); }
+.m-banner.run { background: var(--m-run); color: var(--m-run-text); }
+.l-alert.run { border-color: var(--m-run-line); border-left-color: var(--m-run); background: var(--m-run-soft); box-shadow: none; }
+.m-job.run { border-color: var(--m-run-line); background: var(--m-run-soft); }
+.pmap-out button.run { background: var(--m-run); color: var(--m-run-text); box-shadow: inset 0 0 0 1.5px var(--m-run-line); animation: none; }
+.count-run { background: var(--m-run); color: var(--m-run-text); }
 
 /* รายการเครื่องเสีย: ปกติเป็นการ์ดใต้ผัง (ผังได้พื้นที่เต็ม) · ตอนเต็มจอเป็นปุ่มลอยมุมขวาบนของผัง กดเพื่อกาง */
 .l-side { display: flex; flex-direction: column; min-height: 0; }
@@ -683,6 +717,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 }
 .l-alert:hover, .l-alert:focus-visible { border-color: var(--danger-solid); }
 .l-alert.stop { border-left-color: var(--stop-a); box-shadow: inset 0 0 0 1px var(--danger-solid); }
+/* ใบงานที่รหัสไม่มีบนผัง (กดเพื่อปิดงาน) */
+.l-alert.nomap { border-style: dashed; box-shadow: none; }
 .l-alert-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .l-age { margin-left: auto; font-size: .8rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .l-age.age-bad { color: var(--danger); font-weight: 600; }
@@ -973,7 +1009,7 @@ html.no-scroll, html.no-scroll body { overflow: hidden; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .m.bad .m-box, .m.stop .m-box, .z.bad .z-box, .pin-dot, .pin.stop .pin-bg, .m.found .m-box, .pmap-out button { animation: none; }
+  .m.bad .m-box, .m.stop .m-box, .m.run .m-box, .z.bad .z-box, .pin-dot, .pin.stop .pin-bg, .m.found .m-box, .pmap-out button { animation: none; }
   .nav-badge.danger, .stat-danger.alarm { animation: none; }
   .toast { animation: none; }
 }
