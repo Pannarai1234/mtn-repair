@@ -389,12 +389,22 @@
   // ---------- ปิดงานบนผัง (เครื่องกลับเป็นสีเขียว · ไม่แก้ข้อมูลในชีต) ----------
   const closedLocal = new Map();          // เลขใบงาน → ซ่อนไว้ถึงเวลานี้ (กันข้อมูลเก่าที่ดึงมาระหว่างบันทึก)
   const sheetJobByWo = wo => S.sheet.jobs.find(j => j.wo === wo) || (S.sheet.unmatchedJobs || []).find(j => j.wo === wo);
+  /** เปิดฟอร์มบันทึกการปิดงาน (CLOSE_FORM_URL ใน config.js · {wo} {code} = ใส่ข้อมูลล่วงหน้า) ในแท็บใหม่ */
+  function openCloseForm(wo, code) {
+    const tpl = CFG.CLOSE_FORM_URL;
+    if (!tpl) return;
+    const url = tpl.replace(/\{wo\}/g, encodeURIComponent(wo || '')).replace(/\{code\}/g, encodeURIComponent(code || ''));
+    const open = () => { const w = window.open(url, '_blank'); if (w) try { w.opener = null; } catch { /* ignore */ } return w; };
+    // เบราว์เซอร์บล็อกหน้าต่างใหม่ → ให้แตะข้อความเพื่อเปิดเอง
+    if (!open()) toast('แตะตรงนี้เพื่อเปิดฟอร์มปิดงาน', 'info', { ms: 20000, onClick: open });
+  }
   async function closeSheetJob(wo) {
     const j = sheetJobByWo(wo);
     if (!j || !wo) return;
     const m = j.machine_id != null ? S.machines.find(x => x.id === j.machine_id) : null;
     const code = m ? m.name : j.code;
     if (!await ask(`ปิดงาน ${wo} (${code}) บนผังนี้?\nเครื่องจะแสดงเป็นปกติ (สีเขียว) — ไม่แก้ข้อมูลในชีต`, { ok: 'ปิดงาน', danger: false })) return;
+    openCloseForm(wo, code);                // เปิดฟอร์มบันทึกการปิดงาน (ต้องเปิดทันทีหลังกด ไม่งั้นเบราว์เซอร์บล็อก)
     closedLocal.set(wo, Date.now() + 5 * 60e3);
     const undo = { jobs: S.sheet.jobs, unmatchedJobs: S.sheet.unmatchedJobs };
     S.sheet = { ...S.sheet, jobs: S.sheet.jobs.filter(x => x.wo !== wo), unmatchedJobs: (S.sheet.unmatchedJobs || []).filter(x => x.wo !== wo) };
