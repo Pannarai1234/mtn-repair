@@ -18,6 +18,13 @@ window.APP_CONFIG = {
   ALLOW_SETTINGS_OVERRIDE: true, // ให้แอดมินเปลี่ยนแหล่งข้อมูลจากหน้า "ตั้งค่า" ได้
 
   /*
+   * ฟอร์มบันทึกการปิดงาน: กด "ปิดงานบนผัง" แล้วเปิดลิงก์นี้ในแท็บใหม่ ('' = ไม่เปิด)
+   * ใส่ข้อมูลให้ฟอร์มล่วงหน้าได้ (ลิงก์ "กรอกไว้ล่วงหน้า" ของ Google Forms) โดยใช้คำแทนที่:
+   *   {wo} = เลขใบงาน · {code} = รหัสเครื่อง   เช่น  ...viewform?usp=pp_url&entry.111={wo}&entry.222={code}
+   */
+  CLOSE_FORM_URL: 'https://docs.google.com/forms/d/e/1FAIpQLScRCCq45yR77Fpc3QXGE5RRo1_YkVi3G_AlC02fueicDJ7bwQ/viewform',
+
+  /*
    * ใบงานจริงจาก Google Sheet ของ Monitoring Center (ดู js/sheet.js)
    * เครื่องที่มีใบงานยังไม่ปิดในชีต จะเป็นสีแดงบนผัง
    *   URL   ลิงก์ชีต (แชร์ "ทุกคนที่มีลิงก์ดูได้") หรือลิงก์ "เผยแพร่ไปยังเว็บ" แบบ CSV — เว้นว่าง = ไม่ใช้
