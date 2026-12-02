@@ -94,6 +94,7 @@
     'รหัสนี้ไม่มีบนผัง — กดเพื่อปิดงาน': 'This code is not on the map — tap to close the job',
     'เครื่องจะแสดงเป็นปกติ (สีเขียว) — ไม่แก้ข้อมูลในชีต': 'The machine will show as normal (green). The sheet is not changed.',
     'ปิดงาน': 'Close job',
+    'แตะตรงนี้เพื่อเปิดฟอร์มปิดงาน': 'Tap here to open the close-job form',
     'ยกเลิก': 'Cancel',
     'ยืนยัน': 'Confirm',
     // ผัง
