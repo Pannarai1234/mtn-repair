@@ -102,18 +102,20 @@
   /**
    * กล่องยืนยันในหน้าเว็บ — ใช้แทน window.confirm()
    * เพราะบางเบราว์เซอร์ (in-app browser ของแอปแชท, webview) บล็อก confirm() แล้วตอบ "ยกเลิก" เสมอ
-   * คืนค่า Promise<boolean>
+   * คืนค่า Promise<boolean> (raw: true → คืน 'ok' | 'cancel' | '' เมื่อปิดด้วย Esc)
    */
-  function ask(message, { ok = 'ยืนยัน', danger = true } = {}) {
+  function ask(message, { ok = 'ยืนยัน', cancel = 'ยกเลิก', danger = true, raw = false } = {}) {
     const dlg = $('#confirm-dialog');
     if (dlg.open) dlg.close('cancel');
     $('#cf-msg').textContent = message;
     const okBtn = $('#cf-ok');
     okBtn.textContent = ok;
     okBtn.className = `btn ${danger ? 'btn-danger-solid' : 'btn-primary'}`;
+    const noBtn = dlg.querySelector('button[value="cancel"]');
+    if (noBtn) noBtn.textContent = cancel;
     dlg.returnValue = '';
     return new Promise(resolve => {
-      dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true });
+      dlg.addEventListener('close', () => resolve(raw ? dlg.returnValue : dlg.returnValue === 'ok'), { once: true });
       dlg.showModal();
     });
   }
@@ -398,13 +400,46 @@
     // เบราว์เซอร์บล็อกหน้าต่างใหม่ → ให้แตะข้อความเพื่อเปิดเอง
     if (!open()) toast('แตะตรงนี้เพื่อเปิดฟอร์มปิดงาน', 'info', { ms: 20000, onClick: open });
   }
+  /**
+   * กดปิดงาน
+   *   มีฟอร์มปิดงาน (CLOSE_FORM_URL): เปิดฟอร์มอย่างเดียว ยังไม่ปิดงาน → กลับมาที่หน้าผังแล้วถาม "ส่งฟอร์มแล้วหรือยัง?"
+   *     ตอบ "ส่งแล้ว" ถึงจะปิดงาน · ออกจากฟอร์มโดยไม่ส่ง = งานยังค้าง (สีเดิม)
+   *   ไม่มีฟอร์ม: ถามยืนยันแล้วปิดงานเลย
+   */
   async function closeSheetJob(wo) {
     const j = sheetJobByWo(wo);
     if (!j || !wo) return;
     const m = j.machine_id != null ? S.machines.find(x => x.id === j.machine_id) : null;
     const code = m ? m.name : j.code;
+    if (CFG.CLOSE_FORM_URL) {
+      if (!await ask(`ปิดงาน ${wo} (${code})?\nจะเปิดฟอร์มปิดงาน — ส่งฟอร์มแล้วกลับมาหน้านี้ งานถึงจะปิดบนผัง`, { ok: 'เปิดฟอร์มปิดงาน', danger: false })) return;
+      pendingClose = { wo, code, at: Date.now() };
+      openCloseForm(wo, code);              // ต้องเปิดทันทีหลังกด ไม่งั้นเบราว์เซอร์บล็อก
+      return;
+    }
     if (!await ask(`ปิดงาน ${wo} (${code}) บนผังนี้?\nเครื่องจะแสดงเป็นปกติ (สีเขียว) — ไม่แก้ข้อมูลในชีต`, { ok: 'ปิดงาน', danger: false })) return;
-    openCloseForm(wo, code);                // เปิดฟอร์มบันทึกการปิดงาน (ต้องเปิดทันทีหลังกด ไม่งั้นเบราว์เซอร์บล็อก)
+    finishClose(wo);
+  }
+
+  // ---------- รอผลฟอร์มปิดงาน: กลับมาที่หน้าผังแล้วถามว่าส่งฟอร์มแล้วหรือยัง ----------
+  let pendingClose = null;                  // { wo, code, at } งานที่เปิดฟอร์มไว้ ยังไม่ปิด
+  let askingPending = false;
+  async function checkPendingClose() {
+    const p = pendingClose;
+    if (!p || askingPending || document.hidden) return;
+    if (Date.now() - p.at < 1500) return;                           // เพิ่งกด (ยังไม่ได้ไปที่ฟอร์ม)
+    if (Date.now() - p.at > 3 * 3600e3 || !sheetJobByWo(p.wo)) { pendingClose = null; return; }
+    askingPending = true;
+    const r = await ask(`ส่งฟอร์มปิดงาน ${p.wo} (${p.code}) แล้วหรือยัง?\nส่งแล้ว = ปิดงานบนผัง เครื่องกลับเป็นสีเขียว`,
+      { ok: 'ส่งแล้ว ปิดงาน', cancel: 'ยังไม่ส่ง', danger: false, raw: true });
+    askingPending = false;
+    pendingClose = null;
+    if (r === 'ok') finishClose(p.wo);
+    else toast(`ยังไม่ปิดงาน ${p.wo} — ส่งฟอร์มแล้วกดปิดงานอีกครั้ง`, 'info', { ms: 5000 });
+  }
+
+  /** ปิดงานบนผังจริง (ซ่อนทันที แล้วบันทึกที่ Apps Script) */
+  async function finishClose(wo) {
     closedLocal.set(wo, Date.now() + 5 * 60e3);
     const undo = { jobs: S.sheet.jobs, unmatchedJobs: S.sheet.unmatchedJobs };
     S.sheet = { ...S.sheet, jobs: S.sheet.jobs.filter(x => x.wo !== wo), unmatchedJobs: (S.sheet.unmatchedJobs || []).filter(x => x.wo !== wo) };
@@ -1443,6 +1478,9 @@
     document.documentElement.classList.add('embed');
     // ปุ่ม TH / EN: เปลี่ยนภาษาแล้ววาดใหม่ (วันที่/ระยะเวลาเปลี่ยนตามภาษา)
     I18N.enable();
+    // กลับมาจากฟอร์มปิดงาน → ถามว่าส่งฟอร์มแล้วหรือยัง
+    document.addEventListener('visibilitychange', checkPendingClose);
+    window.addEventListener('focus', checkPendingClose);
     document.addEventListener('mtn:lang', () => {
       sigs.clear();
       renderAll();
