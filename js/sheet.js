@@ -219,7 +219,8 @@
     table = table.filter(r => r && r.some(v => String(v ?? '').trim() !== ''));
     const hi = table.slice(0, 10).findIndex(r => mapColumns(r.map(h => String(h ?? '').trim()), []).code >= 0);
     if (hi > 0) table = table.slice(hi);
-    if (table.length < 2) throw new Error('ชีตว่าง หรือไม่มีแถวข้อมูล');
+    // มีแต่หัวตาราง (เช่น ปิดงานหมดแล้ว ไม่มีใบงานค้าง) = ปกติ ไม่ใช่ข้อผิดพลาด
+    if (!table.length || (table.length < 2 && url !== 'apps-script')) throw new Error('ชีตว่าง หรือไม่มีแถวข้อมูล');
     const headers = table[0].map(h => String(h ?? '').trim());
     const body = table.slice(1);
     const cols = mapColumns(headers, body.slice(0, 300));
