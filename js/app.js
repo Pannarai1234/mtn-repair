@@ -402,9 +402,10 @@
   }
   /**
    * กดปิดงาน
-   *   มีฟอร์มปิดงาน (CLOSE_FORM_URL): เปิดฟอร์มอย่างเดียว ยังไม่ปิดงาน → กลับมาที่หน้าผังแล้วถาม "ส่งฟอร์มแล้วหรือยัง?"
-   *     ตอบ "ส่งแล้ว" ถึงจะปิดงาน · ออกจากฟอร์มโดยไม่ส่ง = งานยังค้าง (สีเดิม)
-   *   ไม่มีฟอร์ม: ถามยืนยันแล้วปิดงานเลย
+   *   มีฟอร์มปิดงาน (CLOSE_FORM_URL): เปิดฟอร์มอย่างเดียว ไม่ปิดงานเอง
+   *     ส่งฟอร์มแล้ว STATUS ในชีทเป็น COMPLETE → ใบงานหายจากผัง เครื่องกลับเป็นสีเขียวเอง
+   *     (กลับมาที่หน้าผังแล้วจะเช็กชีทถี่ขึ้นสักพัก ดู watchPendingClose) · ไม่ได้ส่งฟอร์ม = งานยังค้าง
+   *   ไม่มีฟอร์ม: ถามยืนยันแล้วปิดงานบนผังเลย
    */
   async function closeSheetJob(wo) {
     const j = sheetJobByWo(wo);
@@ -412,7 +413,7 @@
     const m = j.machine_id != null ? S.machines.find(x => x.id === j.machine_id) : null;
     const code = m ? m.name : j.code;
     if (CFG.CLOSE_FORM_URL) {
-      if (!await ask(`ปิดงาน ${wo} (${code})?\nจะเปิดฟอร์มปิดงาน — ส่งฟอร์มแล้วกลับมาหน้านี้ งานถึงจะปิดบนผัง`, { ok: 'เปิดฟอร์มปิดงาน', danger: false })) return;
+      if (!await ask(`ปิดงาน ${wo} (${code})?\nจะเปิดฟอร์มปิดงาน — ส่งฟอร์มแล้ว เครื่องจะกลับเป็นสีเขียวเองเมื่อชีทอัปเดต`, { ok: 'เปิดฟอร์มปิดงาน', danger: false })) return;
       pendingClose = { wo, code, at: Date.now() };
       openCloseForm(wo, code);              // ต้องเปิดทันทีหลังกด ไม่งั้นเบราว์เซอร์บล็อก
       return;
@@ -421,21 +422,38 @@
     finishClose(wo);
   }
 
-  // ---------- รอผลฟอร์มปิดงาน: กลับมาที่หน้าผังแล้วถามว่าส่งฟอร์มแล้วหรือยัง ----------
-  let pendingClose = null;                  // { wo, code, at } งานที่เปิดฟอร์มไว้ ยังไม่ปิด
-  let askingPending = false;
-  async function checkPendingClose() {
+  // ---------- รอผลฟอร์มปิดงาน: กลับมาที่หน้าผังแล้วเช็กในชีทว่างานนั้นปิด (COMPLETE) แล้วหรือยัง ----------
+  let pendingClose = null;                  // { wo, code, at } งานที่เปิดฟอร์มไว้
+  let watching = false;
+  const CHECK_EVERY = 15000, CHECK_FOR = 3 * 60e3;     // เช็กชีททุก 15 วินาที นาน 3 นาที (ชีทอาจใช้เวลาอัปเดต)
+  function checkPendingClose() {
     const p = pendingClose;
-    if (!p || askingPending || document.hidden) return;
+    if (!p || watching || document.hidden) return;
     if (Date.now() - p.at < 1500) return;                           // เพิ่งกด (ยังไม่ได้ไปที่ฟอร์ม)
-    if (Date.now() - p.at > 3 * 3600e3 || !sheetJobByWo(p.wo)) { pendingClose = null; return; }
-    askingPending = true;
-    const r = await ask(`ส่งฟอร์มปิดงาน ${p.wo} (${p.code}) แล้วหรือยัง?\nส่งแล้ว = ปิดงานบนผัง เครื่องกลับเป็นสีเขียว`,
-      { ok: 'ส่งแล้ว ปิดงาน', cancel: 'ยังไม่ส่ง', danger: false, raw: true });
-    askingPending = false;
-    pendingClose = null;
-    if (r === 'ok') finishClose(p.wo);
-    else toast(`ยังไม่ปิดงาน ${p.wo} — ส่งฟอร์มแล้วกดปิดงานอีกครั้ง`, 'info', { ms: 5000 });
+    watchPendingClose(p);
+  }
+  async function watchPendingClose(p) {
+    watching = true;
+    toast(`กำลังตรวจการปิดงาน ${p.wo} ในชีท…`, 'info', { ms: 4000 });
+    const start = Date.now();
+    try {
+      for (;;) {
+        await refreshSheet();
+        if (pendingClose !== p) return;                              // กดปิดงานใบอื่นแล้ว
+        if (!sheetJobByWo(p.wo)) {                                    // ใบงานหายจากชีท (COMPLETE) = ปิดแล้ว
+          pendingClose = null;
+          if ($('#machine-dialog').open && S.mdOpen != null && !S.sheet.jobs.some(x => x.machine_id === S.mdOpen)) $('#machine-dialog').close();
+          toast(`ปิดงาน ${p.wo} เรียบร้อย — ชีทอัปเดตแล้ว`, 'ok', { ms: 6000 });
+          return;
+        }
+        if (Date.now() - start >= CHECK_FOR) break;
+        await new Promise(r => setTimeout(r, CHECK_EVERY));
+      }
+      pendingClose = null;
+      toast(`ยังไม่พบการปิดงาน ${p.wo} ในชีท — ถ้ายังไม่ได้ส่งฟอร์ม กดปิดงานอีกครั้ง`, 'info', { ms: 8000 });
+    } finally {
+      watching = false;
+    }
   }
 
   /** ปิดงานบนผังจริง (ซ่อนทันที แล้วบันทึกที่ Apps Script) */
@@ -990,7 +1008,7 @@
           ${isSheetJob(j)
             ? (SheetFeed.canClose() && j.wo
               ? `<button type="button" class="btn btn-ok btn-block" data-close-wo="${esc(j.wo)}">${ico('check')}ปิดงานบนผัง</button>
-                 <p class="muted small" style="margin:6px 0 0">ใบงานจาก Monitoring Center · ปิดบนผังนี้เท่านั้น ข้อมูลในชีตไม่เปลี่ยน</p>`
+                 <p class="muted small" style="margin:6px 0 0">ใบงานจาก Monitoring Center · ${CFG.CLOSE_FORM_URL ? 'ปิดงานผ่านฟอร์ม ข้อมูลในชีทเปลี่ยน' : 'ปิดบนผังนี้เท่านั้น ข้อมูลในชีตไม่เปลี่ยน'}</p>`
               : '<p class="muted small" style="margin:0">ใบงานจาก Monitoring Center (Google Sheet) · ปิดงานที่ระบบนั้น</p>')
             : `<button type="button" class="btn ${canClose ? 'btn-ok' : ''} btn-block" data-job="${j.id}">${canClose ? ico('wrench') + 'ดำเนินการ / ปิดงาน' : 'ดูรายละเอียดงาน'}</button>`}
         </div>`).join('')}` : ''}
@@ -1401,12 +1419,23 @@
     return !!card && (document.fullscreenElement === card || card.classList.contains('is-full'));
   };
   let fullTok = 0;
+  /**
+   * อยู่ในเว็บ Maintenance Monitoring Center (ส่งสัญญาณ mtnHost มา — ดู js/i18n.js):
+   * ให้เว็บนั้นเป็นคนสั่งเต็มจอ เพราะ Chrome แสดงชื่อเว็บที่สั่งเต็มจอ
+   * (ถ้าหน้าผังใน Apps Script สั่งเอง จะขึ้นโดเมนยาว ๆ ของ googleusercontent.com)
+   */
+  const inHost = () => document.documentElement.classList.contains('lang-host');
+  const tellHost = msg => { try { window.top.postMessage(msg, '*'); } catch { /* ignore */ } };
   /** ขยายผังเต็มจอ — ต้องเรียกตอนผู้ใช้คลิก (เบราว์เซอร์อนุญาตเต็มจอเฉพาะจังหวะนั้น) */
   function enterLayoutFull() {
     const card = $('#layout-card');
     if (!card || layoutFull()) return;
     const tok = ++fullTok;
-    if (card.requestFullscreen && document.fullscreenEnabled !== false) {
+    if (inHost()) {
+      // การ์ดผังเต็มกรอบ + ให้เว็บแม่ขยายกรอบนี้เต็มจอ (ถ้าเว็บแม่ทำไม่ได้ ก็ยังเต็มพื้นที่กรอบ)
+      card.classList.add('is-full');
+      tellHost({ mtnFull: true });
+    } else if (card.requestFullscreen && document.fullscreenEnabled !== false) {
       // เบราว์เซอร์/เว็บที่ฝัง (iframe) ไม่ยอมให้เต็มจอ → ขยายเต็มหน้าต่างแทน
       const fallback = () => {
         if (tok !== fullTok || layoutFull()) return;
@@ -1423,6 +1452,7 @@
     if (!card) return;
     ++fullTok;
     if (document.fullscreenElement === card) document.exitFullscreen();
+    if (inHost() && card.classList.contains('is-full')) tellHost({ mtnFull: false });
     card.classList.remove('is-full');
     syncLayoutFull();
   }
@@ -1478,6 +1508,15 @@
     document.documentElement.classList.add('embed');
     // ปุ่ม TH / EN: เปลี่ยนภาษาแล้ววาดใหม่ (วันที่/ระยะเวลาเปลี่ยนตามภาษา)
     I18N.enable();
+    // เว็บแม่ออกจากเต็มจอ (เช่น กด Esc) → ย่อผังกลับ
+    window.addEventListener('message', e => {
+      const card = $('#layout-card');
+      if (e.data && e.data.mtnFullState === false && card && card.classList.contains('is-full')) {
+        ++fullTok;
+        card.classList.remove('is-full');
+        syncLayoutFull();
+      }
+    });
     // กลับมาจากฟอร์มปิดงาน → ถามว่าส่งฟอร์มแล้วหรือยัง
     document.addEventListener('visibilitychange', checkPendingClose);
     window.addEventListener('focus', checkPendingClose);
