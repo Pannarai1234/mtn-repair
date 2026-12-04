@@ -23,7 +23,7 @@ window.APP_CONFIG = {
    *   {wo} = เลขใบงาน · {code} = รหัสเครื่อง   เช่น  ...viewform?usp=pp_url&entry.111={wo}&entry.222={code}
    */
   //   ฟอร์ม CLOSED WORK ORDER: entry.1520844863 = ช่องเลข Work Order (ใส่เลขใบงานของเครื่องที่กดปิดงานให้เอง)
-  CLOSE_FORM_URL: 'https://docs.google.com/forms/d/e/1FAIpQLSeXbIGldiFDzfqs1O2_y6cZhowDd5msvkxcLA71dN8liuLshg/viewform?usp=pp_url&entry.1520844863={wo}',
+  CLOSE_FORM_URL:   CLOSE_FORM_URL: 'https://docs.google.com/forms/d/e/1FAIpQLScRCCq45yR77Fpc3QXGE5RRo1_YkVi3G_AlC02fueicDJ7bwQ/viewform?usp=pp_url&entry.1520844863={wo}&entry.839848267={code}',
 
   /*
    * ใบงานจริงจาก Google Sheet ของ Monitoring Center (ดู js/sheet.js)
