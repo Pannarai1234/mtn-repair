@@ -30,8 +30,9 @@
     status: [/status|สถานะ/i],
     time: [/ประทับเวลา|timestamp|วันที่แจ้ง|เวลาแจ้ง|date\s*time/i, /วันที่|date|เวลา|time/i],
     problem: [/issued|อาการ|ปัญหา|problem|symptom/i, /รายละเอียด|detail/i],
-    stopped: [/เครื่องหยุด|หยุดเครื่อง|machine\s*stop|downtime/i],
+    stopped: [/เครื่องหยุด|เครื่องจักรหยุด|หยุดเครื่อง|machine\s*stop|downtime/i],
     line: [/^\s*line|ไลน์/i],
+    cat: [/catagory|category/i, /หมวดหมู่(?!การแจ้ง)/i],          // หมวดงาน EE / ME (ไม่ใช่ EFFECT TYPE / หมวดหมู่การแจ้ง)
     kind: [/work\s*type|ประเภทงาน/i, /catagory|category|หมวดหมู่/i],     // งาน PM = บำรุงรักษาตามแผน (สีเหลือง)
   };
   /** ประเภทงานเป็น PM (Preventive Maintenance) ไหม */
@@ -243,7 +244,8 @@
         time: parseTime(get(r, 'time')),
         problem: String(get(r, 'problem') || '').trim(),
         line: String(get(r, 'line') || '').trim(),
-        pm: isPm(get(r, 'kind')),
+        cat: String(get(r, 'cat') || '').trim(),
+        pm: isPm(get(r, 'kind')) || isPm(get(r, 'cat')),
       });
     }
     return { url, headers, cols, rows };
@@ -280,7 +282,7 @@
         if (!r.pm) {
           unmatchedJobs.push({
             id, source: 'sheet', wo: r.wo, code: r.code, status: 'open', stopped: r.stopped ? 1 : 0,
-            problem: r.problem || r.status || '', line: r.line,
+            problem: r.problem || r.status || '', line: r.line, cat: r.cat,
             created_at: new Date(r.time || firstSeen.get(id)).toISOString(), sheet_status: r.status,
           });
         }
@@ -292,6 +294,7 @@
         stopped: r.pm ? 0 : (r.stopped ? 1 : 0),
         problem: r.problem || r.status || 'ใบงานจาก Monitoring Center',
         impact: r.line ? `ไลน์ ${r.line}` : '',
+        cat: r.cat,
         created_at: new Date(r.time || firstSeen.get(id)).toISOString(),
         reported_by: '',
         sheet_status: r.status,
