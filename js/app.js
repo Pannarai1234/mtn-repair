@@ -27,6 +27,17 @@
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const byName = (a, b) => a.name.localeCompare(b.name, 'th', { numeric: true });
   const isStopped = j => Number(j.stopped) === 1;
+  /** หมวดงานจากคอลัมน์ CATAGORY → 'EE' / 'ME' / 'UT' / 'PM' / '' */
+  const catCode = j => {
+    const v = String((j && j.cat) || '').toUpperCase().trim();
+    if (!v) return '';
+    if (/ELECTRIC|^EE$/.test(v)) return 'EE';
+    if (/MECHANIC|^ME$/.test(v)) return 'ME';
+    if (/UTILIT|^UT$/.test(v)) return 'UT';
+    if (/(^|[^A-Z])PM([^A-Z]|$)/.test(v)) return 'PM';
+    return v.length <= 4 ? v : '';
+  };
+  const catBadge = c => (c ? `<span class="badge badge-cat cat-${c.toLowerCase()}" translate="no">${c}</span>` : '');
   /** ไอคอนจาก sprite ใน index.html */
   const ico = (name, cls = '') => `<svg class="ico ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   /** ป้ายรหัสเครื่อง */
@@ -104,7 +115,7 @@
    * เพราะบางเบราว์เซอร์ (in-app browser ของแอปแชท, webview) บล็อก confirm() แล้วตอบ "ยกเลิก" เสมอ
    * คืนค่า Promise<boolean> (raw: true → คืน 'ok' | 'cancel' | '' เมื่อปิดด้วย Esc)
    */
-  function ask(message, { ok = 'ยืนยัน', cancel = 'ยกเลิก', danger = true, raw = false } = {}) {
+  function ask(message, { ok = 'ยืนยัน', cancel = 'ยกเลิก', alt = '', danger = true, raw = false } = {}) {
     const dlg = $('#confirm-dialog');
     if (dlg.open) dlg.close('cancel');
     $('#cf-msg').textContent = message;
@@ -113,6 +124,8 @@
     okBtn.className = `btn ${danger ? 'btn-danger-solid' : 'btn-primary'}`;
     const noBtn = dlg.querySelector('button[value="cancel"]');
     if (noBtn) noBtn.textContent = cancel;
+    const altBtn = $('#cf-alt');                    // ปุ่มทางเลือกที่ 3 (ใช้กับ raw: true → คืนค่า 'alt')
+    if (altBtn) { altBtn.hidden = !alt; altBtn.textContent = alt; }
     dlg.returnValue = '';
     return new Promise(resolve => {
       dlg.addEventListener('close', () => resolve(raw ? dlg.returnValue : dlg.returnValue === 'ok'), { once: true });
@@ -420,6 +433,22 @@
     }
     if (!await ask(`ปิดงาน ${wo} (${code}) บนผังนี้?\nเครื่องจะแสดงเป็นปกติ (สีเขียว) — ไม่แก้ข้อมูลในชีต`, { ok: 'ปิดงาน', danger: false })) return;
     finishClose(wo);
+  }
+
+  /**
+   * ใบงานที่รหัสไม่มีบนผัง: ถามว่าจะ "ลบออกจากผัง" (ซ่อนเฉพาะบนผัง ชีตไม่เปลี่ยน)
+   * หรือ "ปิดงานปกติ" (เปิดฟอร์มปิดงาน ชีตเปลี่ยนเป็น COMPLETE)
+   */
+  async function closeNomapJob(wo) {
+    const j = sheetJobByWo(wo);
+    if (!j || !wo) return;
+    if (!CFG.CLOSE_FORM_URL) { closeSheetJob(wo); return; }
+    const pick = await ask(`${wo} (${j.code}) ไม่มีบนผัง\nจะลบออกจากผัง หรือปิดงานปกติ?\n• ลบออกจากผัง = ซ่อนจากรายการนี้ ข้อมูลในชีตไม่เปลี่ยน\n• ปิดงานปกติ = เปิดฟอร์มปิดงาน ชีตเปลี่ยนเป็น COMPLETE`,
+      { ok: 'ปิดงานปกติ (ชีตเปลี่ยน)', alt: 'ลบออกจากผัง', danger: false, raw: true });
+    if (pick === 'alt') { finishClose(wo); return; }
+    if (pick !== 'ok') return;
+    pendingClose = { wo, code: j.code, at: Date.now() };
+    openCloseForm(wo, j.code);
   }
 
   // ---------- รอผลฟอร์มปิดงาน: กลับมาที่หน้าผังแล้วเช็กในชีทว่างานนั้นปิด (COMPLETE) แล้วหรือยัง ----------
@@ -1351,8 +1380,8 @@
     $('#l-side-sub').textContent = stopCount || runCount || pmList.length
       ? [nN ? `(N) ${nN}` : '', nO ? `(O) ${nO}` : '', runCount ? `ไม่หยุด ${runCount}` : '', pmList.length ? `PM ${pmList.length}` : '', all ? 'ทุกโรง' : plantName(S.lPlant)].filter(Boolean).join(' · ')
       : '';
-    const rows = alerts.concat(pmList).map(a => [a.m.id, a.stopped, a.jobs.length, a.latest.problem, a.latest.wo, Math.floor((now - a.since) / 60000)])
-      .concat(nomap.map(j => [j.wo, j.code, Math.floor((now - Date.parse(j.created_at)) / 60000)]));
+    const rows = alerts.concat(pmList).map(a => [a.m.id, a.stopped, a.jobs.length, a.latest.problem, a.latest.wo, a.latest.cat, Math.floor((now - a.since) / 60000)])
+      .concat(nomap.map(j => [j.wo, j.code, j.cat, Math.floor((now - Date.parse(j.created_at)) / 60000)]));
     if (useSheet()) {
       $('#l-update').textContent = sheetStatusText();
       $('#l-update').classList.toggle('err', !!S.sheet.err);
@@ -1367,8 +1396,9 @@
       const badge = isPm ? '<span class="badge badge-pm">PM</span>'
         : a.stopped ? `<span class="badge badge-danger">${ico('stop')}หยุด</span>` : '<span class="badge badge-run">ไม่หยุด</span>';
       const code = a.m.name + (ageOf(a) ? ` (${ageOf(a)})` : '');
-      return `<button type="button" class="l-alert ${isPm ? 'pm' : a.stopped ? 'stop' : 'run'}" data-mid="${a.m.id}" title="แสดงตำแหน่งบนผัง">
-        <span class="l-alert-top">${isPm ? `<span class="tag tag-pm">${esc(a.m.name)}</span>` : a.stopped ? tag(code, true) : tag(code, false, 'tag-run')}${badge}<span class="l-age ${!isPm && age > 4 * 3600e3 ? 'age-bad' : ''}">${isPm ? 'เริ่ม PM' : 'ค้าง'} ${fmtDur(age)}</span></span>
+      const cat = isPm ? '' : catCode(a.latest);
+      return `<button type="button" class="l-alert ${isPm ? 'pm' : a.stopped ? 'stop' : 'run'}${cat === 'EE' ? ' ee' : ''}" data-mid="${a.m.id}" title="แสดงตำแหน่งบนผัง">
+        <span class="l-alert-top">${isPm ? `<span class="tag tag-pm">${esc(a.m.name)}</span>` : a.stopped ? tag(code, true) : tag(code, false, 'tag-run')}${catBadge(cat)}${badge}<span class="l-age ${!isPm && age > 4 * 3600e3 ? 'age-bad' : ''}">${isPm ? 'เริ่ม PM' : 'ค้าง'} ${fmtDur(age)}</span></span>
         <span class="l-alert-loc">${esc(locText(X, a.m))}</span>
         <span class="l-alert-prob">${isSheetJob(a.latest) && a.latest.wo ? `<b>${esc(a.latest.wo)}</b> ` : ''}<span translate="no">${esc(a.latest.problem)}</span>${more ? `<span>${more}</span>` : ''}</span>
       </button>`;
@@ -1379,8 +1409,9 @@
       const line = j.line && !/^#/.test(j.line) ? `ไลน์ ${j.line}` : '';
       const stop = isStopped(j);
       const code = `${j.code} (${jobAge(Date.parse(j.created_at))})`;
-      return `<button type="button" class="l-alert ${stop ? 'stop' : 'run'} nomap" ${j.wo ? `data-close-wo="${esc(j.wo)}"` : ''} title="${j.wo ? 'รหัสนี้ไม่มีบนผัง — กดเพื่อปิดงาน' : 'รหัสนี้ไม่มีบนผัง'}">
-        <span class="l-alert-top"><span translate="no">${stop ? tag(code, true) : tag(code, false, 'tag-run')}</span>${stop ? '' : '<span class="badge badge-run">ไม่หยุด</span>'}<span class="badge badge-muted">ไม่พบบนผัง</span><span class="l-age ${age > 4 * 3600e3 ? 'age-bad' : ''}">ค้าง ${fmtDur(age)}</span></span>
+      const cat = catCode(j);
+      return `<button type="button" class="l-alert ${stop ? 'stop' : 'run'}${cat === 'EE' ? ' ee' : ''} nomap" ${j.wo ? `data-close-wo="${esc(j.wo)}"` : ''} title="${j.wo ? 'รหัสนี้ไม่มีบนผัง — กดเพื่อลบออกจากผังหรือปิดงาน' : 'รหัสนี้ไม่มีบนผัง'}">
+        <span class="l-alert-top"><span translate="no">${stop ? tag(code, true) : tag(code, false, 'tag-run')}</span>${catBadge(cat)}${stop ? '' : '<span class="badge badge-run">ไม่หยุด</span>'}<span class="badge badge-muted">ไม่พบบนผัง</span><span class="l-age ${age > 4 * 3600e3 ? 'age-bad' : ''}">ค้าง ${fmtDur(age)}</span></span>
         ${line ? `<span class="l-alert-loc">${esc(line)}</span>` : ''}
         <span class="l-alert-prob">${j.wo ? `<b>${esc(j.wo)}</b> ` : ''}<span translate="no">${esc(j.problem)}</span></span>
       </button>`;
@@ -2021,7 +2052,7 @@
     });
     $('#l-alerts').addEventListener('click', e => {
       const c = e.target.closest('[data-close-wo]');      // รหัสไม่มีบนผัง: กดเพื่อปิดงาน
-      if (c) { closeSheetJob(c.dataset.closeWo); return; }
+      if (c) { closeNomapJob(c.dataset.closeWo); return; }
       const b = e.target.closest('[data-mid]');
       if (!b) return;
       const id = Number(b.dataset.mid);
